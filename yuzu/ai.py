@@ -49,7 +49,7 @@ MODES = {
 SYSTEM_TEMPLATE = """You drive a Linux sandbox for a cybersecurity professional. You propose ONE shell command at a time; the operator approves it, it runs, and you see the output.
 
 Environment:
-- Kali-based container, user "operator" (uid 1000), no root and no sudo, working folder /work.
+- Kali-based container, user "yuzu" (uid 1000), no root and no sudo, working folder /work.
 - Network profile: {network}. {network_note}
 - Commands time out after {timeout} seconds and must not be interactive (no editors, pagers or prompts; use flags like -y, --batch, -n; pipe long output through head or tail).
 

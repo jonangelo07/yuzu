@@ -35,7 +35,7 @@ from .ai import CC_INSTALL_HINT, MODES, AIError, ClaudeCodeProposer, ClaudePropo
 from .settings import Settings, app_dir
 
 APP_NAME = "yuzu"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 RISK_STYLE = {  # text colour, background
     Risk.LOW: (T.GREEN, T.GREEN_BG),
     Risk.MEDIUM: (T.ORANGE, T.ORANGE_BG),
@@ -205,7 +205,7 @@ class App(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(50, self._drain_queue)
         self.bg(self._startup_checks)
-        self.log_line("yuzu 0.1.0 · ai-guided sandbox", "ai")
+        self.log_line(f"yuzu {VERSION} · ai-guided sandbox", "ai")
         self.log_line("start a sandbox, pick a mode, give the ai a goal.", "info")
         if self.settings.ai_backend == "claude_code" and not find_claude_cli():
             self.log_line("ai uses your claude code login, but claude code isn't installed yet. "

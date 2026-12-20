@@ -21,6 +21,21 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - run: pytest -q tests
 
+  toolbox-image:
+    # builds the real Kali sandbox image and checks it, so a broken image never reaches the app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the toolbox image
+        run: docker build -t yuzu-toolbox:latest images/kali-lite
+      - name: Check the image
+        run: |
+          set -e
+          docker run --rm --entrypoint sh yuzu-toolbox:latest -c 'id' | tee id.txt
+          grep -q "uid=1000(yuzu) gid=1000(yuzu)" id.txt
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --entrypoint sh yuzu-toolbox:latest -c \
+            'test -w /work && nmap --version | head -1 && python3 --version && sqlmap --version && ffuf -V && gdb --version | head -1 && r2 -v | head -1 && timeout --version | head -1'
+
   build-windows:
     runs-on: windows-latest
     steps:
@@ -52,7 +67,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build-windows]
+    needs: [test, toolbox-image, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
