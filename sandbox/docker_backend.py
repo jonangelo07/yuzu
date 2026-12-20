@@ -175,7 +175,7 @@ class DockerSandbox(Sandbox):
             stdout=out,
             stderr=err,
             duration_s=round(time.monotonic() - started, 3),
-            timed_out=proc.returncode == 137,  # killed by the in-sandbox timeout
+            timed_out=proc.returncode in (124, 137),  # `timeout` exits 124 or 137 depending on version
             truncated=t1 or t2,
         )
 

@@ -37,12 +37,16 @@ if sys.platform == "win32":
 
     _crypt32 = ctypes.windll.crypt32
     _kernel32 = ctypes.windll.kernel32
+    _kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    _kernel32.LocalFree.restype = ctypes.c_void_p
     _ENTROPY = b"Yuzu.api_key.v1"
     _UI_FORBIDDEN = 0x1
 
     def _blob(data: bytes) -> _Blob:
         buf = ctypes.create_string_buffer(data, len(data))
-        return _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        blob = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        blob._keepalive = buf  # the buffer must outlive the API call, or Windows reads freed memory
+        return blob
 
     def _protect(data: bytes) -> bytes:
         out = _Blob()
@@ -53,7 +57,7 @@ if sys.platform == "win32":
         try:
             return ctypes.string_at(out.pbData, out.cbData)
         finally:
-            _kernel32.LocalFree(out.pbData)
+            _kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
 
     def _unprotect(data: bytes) -> bytes:
         out = _Blob()
@@ -64,7 +68,7 @@ if sys.platform == "win32":
         try:
             return ctypes.string_at(out.pbData, out.cbData)
         finally:
-            _kernel32.LocalFree(out.pbData)
+            _kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
 
     SCHEME = "dpapi"
 else:
