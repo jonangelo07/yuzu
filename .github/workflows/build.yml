@@ -3,7 +3,6 @@ name: build yuzu
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -68,24 +67,43 @@ jobs:
             dist/yuzu.exe.sha256
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes a GitHub Release automatically when yuzu/app.py has a VERSION
+    # that hasn't been released yet. Bump VERSION, push to main, done.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [test, toolbox-image, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(python3 -c "import re;print(re.search(r'VERSION = \"([^\"]+)\"', open('yuzu/app.py').read()).group(1))")
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"; echo "v$v is already released"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"; echo "releasing v$v"
+          fi
+      - if: steps.ver.outputs.exists == 'false'
+        uses: actions/download-artifact@v4
         with:
           name: yuzu-windows
-      - uses: softprops/action-gh-release@v2
+      - if: steps.ver.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v2
         with:
-          name: yuzu ${{ github.ref_name }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: yuzu ${{ steps.ver.outputs.tag }}
           make_latest: true
           generate_release_notes: true
           body: |
             ## Download
 
-            **[yuzu.exe](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/yuzu.exe)**: Windows 10/11, 64-bit. No installer: put it in any folder and double-click it.
+            **[yuzu.exe](https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}/yuzu.exe)**: Windows 10/11, 64-bit. No installer: put it in any folder and double-click it.
 
             Windows SmartScreen will warn you the first time because the exe isn't code-signed: click **More info → Run anyway**.
 

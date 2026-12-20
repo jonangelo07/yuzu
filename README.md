@@ -114,7 +114,7 @@ pyinstaller yuzu.spec           # builds dist/yuzu.exe on Windows
 dist\yuzu.exe --selftest        # checks the build
 ```
 
-Every push runs the tests, builds and checks the real Kali toolbox image, and builds the Windows exe in GitHub Actions. Pushing a `v*` tag publishes a release.
+Every push runs the tests, builds and checks the real Kali toolbox image, and builds the Windows exe in GitHub Actions. When the `VERSION` in `yuzu/app.py` changes, the build publishes a new release automatically.
 
 | Path | What |
 |---|---|
