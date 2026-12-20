@@ -57,7 +57,9 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
       - name: Checksum
         shell: pwsh
-        run: (Get-FileHash dist\yuzu.exe -Algorithm SHA256).Hash | Out-File dist\yuzu.exe.sha256
+        run: |
+          $h = (Get-FileHash dist\yuzu.exe -Algorithm SHA256).Hash
+          "$h  yuzu.exe" | Out-File -Encoding ascii -NoNewline dist\yuzu.exe.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: yuzu-windows
@@ -77,6 +79,19 @@ jobs:
           name: yuzu-windows
       - uses: softprops/action-gh-release@v2
         with:
+          name: yuzu ${{ github.ref_name }}
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            ## Download
+
+            **[yuzu.exe](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/yuzu.exe)**: Windows 10/11, 64-bit. No installer: put it in any folder and double-click it.
+
+            Windows SmartScreen will warn you the first time because the exe isn't code-signed: click **More info → Run anyway**.
+
+            **You also need:** [Docker Desktop](https://www.docker.com/products/docker-desktop/), plus either a Claude Pro/Max plan with [Claude Code](https://code.claude.com/docs/en/setup) signed in, or an Anthropic API key. See the [quick start](https://github.com/${{ github.repository }}#quick-start).
+
+            Verify the download: `(Get-FileHash .\yuzu.exe -Algorithm SHA256).Hash` should match `yuzu.exe.sha256`.
           files: |
             yuzu.exe
             yuzu.exe.sha256
