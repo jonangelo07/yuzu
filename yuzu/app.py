@@ -32,10 +32,11 @@ from sandbox.docker_backend import NO_WINDOW, _docker
 
 from . import theme as T
 from .ai import CC_INSTALL_HINT, MODES, AIError, ClaudeCodeProposer, ClaudeProposer, find_claude_cli
+from .templates import TEMPLATES, fill
 from .settings import Settings, app_dir
 
 APP_NAME = "yuzu"
-VERSION = "0.1.2"
+VERSION = "0.2.0"
 RISK_STYLE = {  # text colour, background
     Risk.LOW: (T.GREEN, T.GREEN_BG),
     Risk.MEDIUM: (T.ORANGE, T.ORANGE_BG),
@@ -141,11 +142,27 @@ class SettingsDialog(ctk.CTkToplevel):
         self.net_raw = tk.BooleanVar(value=s.allow_net_raw)
         ctk.CTkSwitch(self, text="allow raw sockets (nmap syn scans, ping)", variable=self.net_raw).grid(
             row=14, column=0, columnspan=2, padx=20, pady=16, sticky="w")
+        self.test_label = ctk.CTkLabel(self, text="", font=T.font(10), text_color=T.MUTED, anchor="w")
+        self.test_label.grid(row=15, column=0, columnspan=2, padx=20, sticky="w")
         btns = ctk.CTkFrame(self, fg_color="transparent")
-        btns.grid(row=15, column=0, columnspan=2, padx=20, pady=8, sticky="e")
-        ghost_button(btns, "cancel", self.destroy, width=90).pack(side="left", padx=6)
-        primary_button(btns, "save", self.save, width=90).pack(side="left")
+        btns.grid(row=16, column=0, columnspan=2, padx=20, pady=8, sticky="e")
+        ghost_button(btns, "test connection", self.test_connection, width=130).pack(side="left", padx=6)
+        ghost_button(btns, "cancel", self.destroy, width=80).pack(side="left", padx=6)
+        primary_button(btns, "save", self.save, width=80).pack(side="left")
         self.after(100, self.grab_set)
+
+    def test_connection(self):
+        from .ai import test_connection as run_test
+        backend = "claude_code" if self.backend_var.get() == "claude code login" else "api"
+        self.test_label.configure(text="testing… (makes one small AI call)", text_color=T.MUTED)
+
+        def work():
+            ok, msg = run_test(backend, api_key=self.vars["api_key"].get().strip(),
+                               model=self.vars["model"].get().strip() or "claude-sonnet-5-5",
+                               cc_model=self.vars["cc_model"].get().strip() or "sonnet")
+            self.app.ui(self.test_label.configure, text=("● " if ok else "✕ ") + msg,
+                        text_color=T.GREEN if ok else T.RED)
+        threading.Thread(target=work, daemon=True).start()
 
     def save(self):
         s = self.app.settings
@@ -177,6 +194,7 @@ class App(ctk.CTk):
         T.apply_theme(resource("assets/fonts"), app_dir())
         super().__init__()
         T.fix_font_family(self)
+        self.dnd_ok = self._enable_dnd()
         self.title("yuzu")
         self.geometry("1400x880")
         self.minsize(1120, 720)
@@ -202,6 +220,9 @@ class App(ctk.CTk):
         self._pending: Step | None = None
 
         self._build_ui()
+        self._register_drop()
+        if self.dnd_ok:
+            self.drop_hint.configure(text="…or drag files anywhere onto the window")
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(50, self._drain_queue)
         self.bg(self._startup_checks)
@@ -212,6 +233,8 @@ class App(ctk.CTk):
                           + CC_INSTALL_HINT, "warn")
         elif self.settings.ai_backend == "api" and not self.settings.api_key:
             self.log_line("no api key yet: open settings to add one, or switch to your claude code login.", "warn")
+        if self.settings.show_setup:
+            self.after(400, self.open_setup)
 
     # ======================= threading helpers =======================
 
@@ -238,6 +261,62 @@ class App(ctk.CTk):
             except Exception as e:  # show every background failure in the terminal
                 self.ui(self.log_line, f"error: {e}", "err")
         threading.Thread(target=wrapper, daemon=True).start()
+
+    # ======================= drag and drop =======================
+
+    def _enable_dnd(self) -> bool:
+        """Load tkdnd into this Tk and mix in the drop methods. Returns False if unavailable."""
+        try:
+            from tkinterdnd2 import TkinterDnD
+            self.TkdndVersion = TkinterDnD._require(self)
+            # borrow DnDWrapper's instance methods onto this window
+            for name in ("drop_target_register", "dnd_bind"):
+                setattr(self, name, TkinterDnD.DnDWrapper.__dict__[name].__get__(self))
+            return True
+        except Exception:
+            return False
+
+    def _register_drop(self):
+        if not self.dnd_ok:
+            return
+        try:
+            from tkinterdnd2 import DND_FILES
+            self.drop_target_register(DND_FILES)
+            self.dnd_bind("<<Drop>>", self._on_drop)
+        except Exception:
+            self.dnd_ok = False
+
+    def _on_drop(self, event):
+        if not self.sandbox:
+            self.log_line("start a sandbox before dropping files.", "warn")
+            return
+        paths = [Path(p) for p in self.tk.splitlist(event.data) if Path(p).exists()]
+        if paths:
+            self.bg(self._copy_in, paths)
+
+    # ======================= dialogs =======================
+
+    def open_settings(self):
+        SettingsDialog(self)
+
+    def open_setup(self):
+        from .setup_guide import SetupDialog
+        SetupDialog(self)
+
+    def open_guide(self):
+        from .setup_guide import GuideDialog
+        GuideDialog(self)
+
+    def build_image_now(self):
+        """Build the toolbox image without starting a sandbox (used by the checklist)."""
+        if not self._check_docker():
+            self.log_line("start docker first.", "warn")
+            return
+        if image_exists(self.settings.image):
+            self.log_line(f"{self.settings.image} is already built.", "info")
+            return
+        self.start_btn.configure(state="disabled")
+        self.bg(self._build_image, self.settings.image)
 
     # ======================= UI layout =======================
 
@@ -274,7 +353,9 @@ class App(ctk.CTk):
         self.network_menu.pack(side="left", padx=(0, 8))
         self.start_btn = primary_button(right, "▶ start sandbox", self.toggle_sandbox, width=150)
         self.start_btn.pack(side="left", padx=(0, 8))
-        ghost_button(right, "settings", lambda: SettingsDialog(self), width=90).pack(side="left")
+        ghost_button(right, "setup", self.open_setup, width=70).pack(side="left", padx=(0, 6))
+        ghost_button(right, "guide", self.open_guide, width=70).pack(side="left", padx=(0, 6))
+        ghost_button(right, "settings", self.open_settings, width=90).pack(side="left")
         hline(self).grid(row=1, column=0, columnspan=3, sticky="ew")
 
         # ---------------- sidebar ----------------
@@ -318,6 +399,9 @@ class App(ctk.CTk):
         ghost_button(lab, "launch lab target", self.launch_target, width=160).pack(side="left", padx=8)
 
         sec("goal")
+        self.template_row = ctk.CTkFrame(side, fg_color="transparent")
+        self.template_row.grid(row=r, column=0, sticky="ew", padx=12)
+        r += 1
         self.goal_box = ctk.CTkTextbox(side, height=84, wrap="word", font=T.font(12))
         self.goal_box.grid(row=r, column=0, sticky="ew", **pad)
         r += 1
@@ -373,6 +457,9 @@ class App(ctk.CTk):
         r += 1
         for text, cmd in [("+ files", self.add_files), ("+ folder", self.add_folder), ("export…", self.export_file)]:
             ghost_button(files, text, cmd, width=100).pack(side="left", padx=(0, 8))
+        self.drop_hint = ctk.CTkLabel(side, text="", text_color=T.FAINT, font=T.font(10), anchor="w")
+        self.drop_hint.grid(row=r, column=0, sticky="ew", padx=12)
+        r += 1
 
         sec("snapshots")
         snaps = ctk.CTkFrame(side, fg_color="transparent")
@@ -396,6 +483,8 @@ class App(ctk.CTk):
         self.term_session = ctk.CTkLabel(head, text="", text_color=T.FAINT, font=T.font(11))
         self.term_session.pack(side="left", padx=10)
         ghost_button(head, "clear", self.clear_terminal, width=60, height=24, font=T.font(11)).pack(side="right")
+        ghost_button(head, "report", self.save_report, width=70, height=24, font=T.font(11)).pack(
+            side="right", padx=6)
         self.term = ctk.CTkTextbox(term, font=T.font(13), fg_color=T.BG, border_width=0,
                                    text_color=T.TEXT, wrap="char")
         self.term.grid(row=1, column=0, sticky="nsew", padx=10, pady=(4, 0))
@@ -474,6 +563,23 @@ class App(ctk.CTk):
         with self.audit_file.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    def save_report(self):
+        if not self.audit_file or not self.audit_file.exists():
+            messagebox.showinfo(APP_NAME, "No session yet. Start a sandbox and run something first.")
+            return
+        from .report import build_report
+        try:
+            md = build_report(self.audit_file)
+        except Exception as e:
+            messagebox.showerror(APP_NAME, f"Couldn't build the report: {e}")
+            return
+        default = f"yuzu-report-{self.sandbox.session_id if self.sandbox else 'session'}.md"
+        dest = filedialog.asksaveasfilename(title="Save session report", defaultextension=".md",
+                                            initialfile=default, filetypes=[("Markdown", "*.md"), ("All", "*.*")])
+        if dest:
+            Path(dest).write_text(md, encoding="utf-8")
+            self.log_line(f"report saved → {dest}", "ai")
+
     # ======================= docker / sandbox =======================
 
     def _startup_checks(self):
@@ -513,6 +619,28 @@ class App(ctk.CTk):
                                  text_color=T.TEXT if pentest else T.FAINT,
                                  fg_color=T.SURFACE if pentest else T.PANEL)
         self.scope_title.configure(text_color=T.DIM if pentest else T.FAINT)
+        self._rebuild_templates(mode)
+
+    def _rebuild_templates(self, mode):
+        for w in self.template_row.winfo_children():
+            w.destroy()
+        ctk.CTkLabel(self.template_row, text="templates:", text_color=T.FAINT,
+                     font=T.font(10)).pack(side="left", padx=(0, 4), pady=(0, 4))
+        for label, prompt in TEMPLATES.get(mode, []):
+            ctk.CTkButton(self.template_row, text=label, height=22, width=0,
+                          font=T.font(10), corner_radius=5, fg_color=T.SURFACE_2,
+                          hover_color=T.BORDER_HI, text_color=T.MUTED,
+                          command=lambda p=prompt: self._apply_template(p)).pack(
+                side="left", padx=2, pady=(0, 4))
+
+    def _apply_template(self, prompt):
+        current = self.goal_box.get("1.0", "end").strip()
+        filled = fill(prompt, self.scope_box.get("1.0", "end"))
+        if current and current != filled:
+            if not messagebox.askyesno(APP_NAME, "Replace what's in the goal box with this template?"):
+                return
+        self.goal_box.delete("1.0", "end")
+        self.goal_box.insert("1.0", filled)
 
     def _set_running(self, running: bool):
         if running:
@@ -826,7 +954,9 @@ class App(ctk.CTk):
         self._stop_ai = True
         self._decision = "quit"
         self._decision_event.set()
-        self.status_label.configure(text="› stopping after the current step…")
+        if self.proposer and hasattr(self.proposer, "cancel"):
+            self.proposer.cancel()  # kill an in-flight Claude Code call so stop is immediate
+        self.status_label.configure(text="› stopping…")
 
     def _auto_changed(self):
         if self.runner:

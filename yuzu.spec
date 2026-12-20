@@ -12,12 +12,13 @@ datas = [
     ("assets/fonts/OFL.txt", "assets/fonts"),
 ]
 datas += collect_data_files("customtkinter")
+datas += collect_data_files("tkinterdnd2")  # bundles the tkdnd tcl package for drag-and-drop
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=["tkinterdnd2"],
     excludes=["pytest", "numpy", "PIL.ImageQt"],
 )
 pyz = PYZ(a.pure)

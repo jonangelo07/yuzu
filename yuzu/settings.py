@@ -93,6 +93,7 @@ class Settings:
     allow_net_raw: bool = True  # lets nmap do SYN scans; drop it if you don't need it
     audit_dir: str = ""
     api_key: str = ""  # held in memory; stored encrypted
+    show_setup: bool = True  # show the setup checklist on startup until dismissed
 
     @property
     def audit_path(self) -> Path:

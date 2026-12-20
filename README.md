@@ -30,9 +30,13 @@ You give yuzu a goal. Claude proposes the next shell command with a plain explan
 | **general** | Anything else |
 
 Also included:
+- **Templates:** one-click starter prompts per mode (pentest ones fill in your scope target automatically)
+- **Setup checklist & guide:** a first-run checklist that verifies Docker, your AI backend, sign-in and the toolbox image, plus a built-in [guide](docs/GUIDE.md)
 - **Your own commands** in the terminal box (the AI sees those too)
+- **Drag-and-drop:** drop files anywhere onto the window to copy them into the sandbox
 - **Files in and out:** add files or folders from your PC; export results back
 - **Snapshots:** save the sandbox state and rewind if something goes wrong
+- **Session reports:** save a Markdown write-up of the whole session (goals, commands, findings)
 - **Audit log:** every proposal, decision and output saved per session (JSONL)
 - **A Kali-based toolbox:** nmap, ffuf, gobuster, sqlmap, nikto, whatweb, gdb, radare2, binwalk, Python and build tools
 

@@ -292,6 +292,18 @@ class ClaudeCodeProposer(ClaudeProposer):
     cli: str | None = None
     cc_model: str = "sonnet"
     call_timeout_s: int = 240
+    _proc: object = None  # the running subprocess, so stop can kill it
+    _cancelled: bool = False
+
+    def cancel(self) -> None:
+        """Called from the UI thread when you press stop: kill any running call."""
+        self._cancelled = True
+        proc = self._proc
+        if proc is not None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
 
     def build_args(self) -> list[str]:
         exe = self.cli or find_claude_cli()
@@ -312,13 +324,21 @@ class ClaudeCodeProposer(ClaudeProposer):
         extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
         with tempfile.TemporaryDirectory(prefix="yuzu-cc-") as empty_dir:
             try:
-                proc = subprocess.run(args, input=self.build_prompt(history), capture_output=True, text=True,
-                                      encoding="utf-8", errors="replace", cwd=empty_dir, env=env,
-                                      timeout=self.call_timeout_s, **extra)
+                self._proc = subprocess.Popen(
+                    args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, encoding="utf-8", errors="replace", cwd=empty_dir, env=env, **extra)
             except FileNotFoundError:
                 raise AIError("Claude Code isn't installed. " + CC_INSTALL_HINT) from None
+            try:
+                stdout, stderr = self._proc.communicate(self.build_prompt(history), timeout=self.call_timeout_s)
             except subprocess.TimeoutExpired:
+                self._proc.kill()
                 raise AIError("Claude Code didn't answer in time. Try again.") from None
+            finally:
+                proc_obj, self._proc = self._proc, None
+        if self._cancelled:
+            return None  # you pressed stop; end quietly
+        proc = type("R", (), {"stdout": stdout, "stderr": stderr, "returncode": proc_obj.returncode})
         try:
             outer = json.loads(proc.stdout)
         except ValueError:
@@ -338,3 +358,64 @@ class ClaudeCodeProposer(ClaudeProposer):
             return Step(str(data["command"]).strip(), str(data.get("explanation", "")).strip(),
                         declared_risk=data.get("risk"))
         raise AIError("Claude Code replied without a usable command.")
+
+
+# ---------------------------------------------------------------------------
+# Connection tests, used by the setup checklist and the "test connection" button.
+# ---------------------------------------------------------------------------
+
+def test_claude_code(cli: str | None = None, model: str = "sonnet", timeout_s: int = 60) -> tuple[bool, str]:
+    """(ok, message). Runs a tiny prompt through Claude Code to prove the login works."""
+    exe = cli or find_claude_cli()
+    if not exe:
+        return False, "Claude Code isn't installed."
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+    args = [exe, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
+            "--no-session-persistence", "--model", model]
+    with tempfile.TemporaryDirectory(prefix="yuzu-cc-") as empty_dir:
+        try:
+            proc = subprocess.run(args, input="Reply with the single word: ready", capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", cwd=empty_dir, env=env,
+                                  timeout=timeout_s, **extra)
+        except FileNotFoundError:
+            return False, "Claude Code isn't installed."
+        except subprocess.TimeoutExpired:
+            return False, "Claude Code didn't answer in time."
+    try:
+        outer = json.loads(proc.stdout)
+    except ValueError:
+        return False, (proc.stderr or proc.stdout or "no output").strip()[:200]
+    if outer.get("is_error"):
+        msg = str(outer.get("result", "")).lower()
+        if "log" in msg or "auth" in msg or "sign" in msg:
+            return False, "Claude Code isn't signed in. Run `claude` in a terminal and log in."
+        return False, str(outer.get("result", ""))[:200]
+    return True, f"Connected via Claude Code ({model})."
+
+
+def test_api_key(api_key: str, model: str = DEFAULT_MODEL, timeout_s: int = 30) -> tuple[bool, str]:
+    """(ok, message). Sends a 1-token request to confirm the key and model work."""
+    if not api_key:
+        return False, "No API key set."
+    payload = {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}
+    req = urllib.request.Request(API_URL, data=json.dumps(payload).encode(),
+                                 headers={"content-type": "application/json", "x-api-key": api_key,
+                                          "anthropic-version": API_VERSION}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s, context=ssl.create_default_context()):
+            return True, f"API key works ({model})."
+    except urllib.error.HTTPError as e:
+        hint = {401: "Check the key.", 403: "Key can't use that model.",
+                404: "Check the model name."}.get(e.code, "")
+        return False, f"API error {e.code}. {hint}".strip()
+    except urllib.error.URLError as e:
+        return False, f"Couldn't reach the API: {e.reason}"
+
+
+def test_connection(backend: str, *, api_key: str = "", model: str = DEFAULT_MODEL,
+                    cc_model: str = "sonnet", cli: str | None = None) -> tuple[bool, str]:
+    if backend == "claude_code":
+        return test_claude_code(cli=cli, model=cc_model)
+    return test_api_key(api_key, model=model)
