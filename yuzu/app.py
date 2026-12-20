@@ -31,7 +31,7 @@ from sandbox import (
 from sandbox.docker_backend import NO_WINDOW, _docker
 
 from . import theme as T
-from .ai import MODES, AIError, ClaudeProposer
+from .ai import CC_INSTALL_HINT, MODES, AIError, ClaudeCodeProposer, ClaudeProposer, find_claude_cli
 from .settings import Settings, app_dir
 
 APP_NAME = "yuzu"
@@ -100,7 +100,7 @@ class SettingsDialog(ctk.CTkToplevel):
         super().__init__(app)
         self.app = app
         self.title("yuzu · settings")
-        self.geometry("560x560")
+        self.geometry("580x660")
         self.resizable(False, False)
         self.transient(app)
         s = app.settings
@@ -120,18 +120,29 @@ class SettingsDialog(ctk.CTkToplevel):
                     row=r + 1, column=1, padx=(0, 20), sticky="w")
             self.vars[key] = var
 
-        row(1, "api key", "api_key", s.api_key, show="•", hint="encrypted with your windows account (dpapi)")
-        row(3, "model", "model", s.model, hint="claude-sonnet-5-5 · claude-opus-5-5 · claude-haiku-5-5")
-        row(5, "image", "image", s.image)
-        row(6, "memory", "memory", s.memory)
-        row(7, "cpus", "cpus", s.cpus)
-        row(8, "timeout (s)", "timeout_s", s.timeout_s)
-        row(9, "audit folder", "audit_dir", s.audit_dir or str(s.audit_path))
+        ctk.CTkLabel(self, text="ai via", anchor="w", text_color=T.MUTED).grid(
+            row=1, column=0, padx=(20, 10), pady=(10, 0), sticky="w")
+        self.backend_var = tk.StringVar(value="claude code login" if s.ai_backend == "claude_code" else "api key")
+        ctk.CTkSegmentedButton(self, values=["claude code login", "api key"], variable=self.backend_var).grid(
+            row=1, column=1, padx=(0, 20), pady=(10, 0), sticky="ew")
+        cli = find_claude_cli()
+        ctk.CTkLabel(self, text=("claude code found · uses your pro/max plan" if cli else
+                                 "claude code not found · see the readme to install it"),
+                     text_color=T.GREEN if cli else T.ORANGE, font=T.font(10), anchor="w").grid(
+            row=2, column=1, padx=(0, 20), sticky="w")
+        row(3, "claude code model", "cc_model", s.cc_model, hint="sonnet · opus · haiku")
+        row(5, "api key", "api_key", s.api_key, show="•", hint="only for 'api key' · encrypted with dpapi")
+        row(7, "api model", "model", s.model, hint="claude-sonnet-5-5 · claude-opus-5-5 · claude-haiku-5-5")
+        row(9, "image", "image", s.image)
+        row(10, "memory", "memory", s.memory)
+        row(11, "cpus", "cpus", s.cpus)
+        row(12, "timeout (s)", "timeout_s", s.timeout_s)
+        row(13, "audit folder", "audit_dir", s.audit_dir or str(s.audit_path))
         self.net_raw = tk.BooleanVar(value=s.allow_net_raw)
         ctk.CTkSwitch(self, text="allow raw sockets (nmap syn scans, ping)", variable=self.net_raw).grid(
-            row=10, column=0, columnspan=2, padx=20, pady=16, sticky="w")
+            row=14, column=0, columnspan=2, padx=20, pady=16, sticky="w")
         btns = ctk.CTkFrame(self, fg_color="transparent")
-        btns.grid(row=11, column=0, columnspan=2, padx=20, pady=8, sticky="e")
+        btns.grid(row=15, column=0, columnspan=2, padx=20, pady=8, sticky="e")
         ghost_button(btns, "cancel", self.destroy, width=90).pack(side="left", padx=6)
         primary_button(btns, "save", self.save, width=90).pack(side="left")
         self.after(100, self.grab_set)
@@ -147,6 +158,8 @@ class SettingsDialog(ctk.CTkToplevel):
         if not re.fullmatch(r"\d+[kmg]?", self.vars["memory"].get().strip().lower()):
             messagebox.showerror("yuzu", "memory looks like 2g or 512m.", parent=self)
             return
+        s.ai_backend = "claude_code" if self.backend_var.get() == "claude code login" else "api"
+        s.cc_model = self.vars["cc_model"].get().strip() or "sonnet"
         s.api_key = self.vars["api_key"].get().strip()
         s.model = self.vars["model"].get().strip()
         s.image = self.vars["image"].get().strip()
@@ -194,8 +207,11 @@ class App(ctk.CTk):
         self.bg(self._startup_checks)
         self.log_line("yuzu 0.1.0 · ai-guided sandbox", "ai")
         self.log_line("start a sandbox, pick a mode, give the ai a goal.", "info")
-        if not self.settings.api_key:
-            self.log_line("no api key yet: open settings to add your anthropic key.", "warn")
+        if self.settings.ai_backend == "claude_code" and not find_claude_cli():
+            self.log_line("ai uses your claude code login, but claude code isn't installed yet. "
+                          + CC_INSTALL_HINT, "warn")
+        elif self.settings.ai_backend == "api" and not self.settings.api_key:
+            self.log_line("no api key yet: open settings to add one, or switch to your claude code login.", "warn")
 
     # ======================= threading helpers =======================
 
@@ -411,8 +427,11 @@ class App(ctk.CTk):
 
     def _refresh_statusbar(self):
         s = self.settings
-        key = "key set" if s.api_key else "no api key"
-        self.status_left.configure(text=f"model {s.model} · {key} · image {s.image}")
+        if s.ai_backend == "claude_code":
+            ai = f"ai claude code ({s.cc_model})" + ("" if find_claude_cli() else " · not installed")
+        else:
+            ai = f"ai api {s.model} · " + ("key set" if s.api_key else "no api key")
+        self.status_left.configure(text=f"{ai} · image {s.image}")
         audit = str(self.audit_file) if self.audit_file else str(s.audit_path)
         self.status_right.configure(text=f"audit → {audit}")
 
@@ -737,8 +756,12 @@ class App(ctk.CTk):
         if self.ai_thread and self.ai_thread.is_alive():
             messagebox.showinfo(APP_NAME, "The AI is already working. Use 'Message the AI' to steer it.")
             return
-        if not self.settings.api_key:
-            messagebox.showinfo(APP_NAME, "Add your Anthropic API key in Settings first.")
+        s = self.settings
+        if s.ai_backend == "claude_code" and not find_claude_cli():
+            messagebox.showinfo(APP_NAME, "Claude Code isn't installed.\n\n" + CC_INSTALL_HINT)
+            return
+        if s.ai_backend == "api" and not s.api_key:
+            messagebox.showinfo(APP_NAME, "Add an API key in settings, or switch 'ai via' to your claude code login.")
             SettingsDialog(self)
             return
         mode = self.mode_var.get()
@@ -757,15 +780,19 @@ class App(ctk.CTk):
                 if not messagebox.askyesno(APP_NAME, "No pentest scope is set, so the AI won't touch any host.\n"
                                                      "Continue anyway?"):
                     return
-            self.proposer = ClaudeProposer(
-                api_key=self.settings.api_key, goal=goal, mode=mode, model=self.settings.model,
-                network=self.sandbox.config.network, scope=scope, timeout_s=self.settings.timeout_s)
+            common = dict(goal=goal, mode=mode, network=self.sandbox.config.network, scope=scope,
+                          timeout_s=s.timeout_s)
+            if s.ai_backend == "claude_code":
+                self.proposer = ClaudeCodeProposer(api_key="", cc_model=s.cc_model, **common)
+            else:
+                self.proposer = ClaudeProposer(api_key=s.api_key, model=s.model, **common)
             self.runner = GuidedRunner(
                 sandbox=self.sandbox, proposer=_ThinkingProposer(self, self.proposer),
                 audit_log=self.audit_file, confirm=self._gui_confirm,
                 mode="auto" if self.auto_var.get() else "step", timeout_s=self.settings.timeout_s,
                 on_result=lambda step, res: self.ui(self.show_result, step, res, "ai"))
-            self.audit(event="ai_start", goal=goal, mode=mode, scope=scope, model=self.settings.model)
+            self.audit(event="ai_start", goal=goal, mode=mode, scope=scope, backend=s.ai_backend,
+                       model=s.cc_model if s.ai_backend == "claude_code" else s.model)
             self.log_line(f"\n▶ goal · {MODE_LABELS.get(mode, mode)}\n  {goal}", "ai")
 
         self._stop_ai = False

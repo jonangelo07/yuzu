@@ -23,10 +23,24 @@ you press **Enter** to run it. No copy-pasting. Every step goes into an audit lo
 
 Windows SmartScreen will warn the first time because the .exe isn't code-signed. That's expected for a personal build.
 
+## AI: your Claude login or an API key
+
+yuzu can get its AI from either place (switch in **settings → ai via**):
+
+- **claude code login** (default): uses your Claude Pro/Max plan through the official Claude Code app. No API key and no separate bill. Install it once in PowerShell, then sign in:
+  ```
+  irm https://claude.ai/install.ps1 | iex
+  claude
+  ```
+  yuzu runs Claude Code with **every tool disabled**, no MCP servers, and an empty working folder. It can only reply with a suggested command, which then runs in the sandbox after you approve it.
+- **api key**: pay-per-use key from platform.claude.com.
+
+Sandbox features (file drop, snapshots, lab targets, your own commands) work without any AI at all.
+
 ## First run
 
 1. Install and start **Docker Desktop** (WSL 2 backend).
-2. Open `yuzu.exe` → **Settings** → paste your Anthropic API key.
+2. Install Claude Code and sign in (above), or put an API key in **settings**.
 3. Click **Start sandbox**. The first time, it offers to build the Kali toolbox image (about 2–3 GB, 10–20 minutes).
 4. Pick a mode, type a goal, click **Start AI**.
 

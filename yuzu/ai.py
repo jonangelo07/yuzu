@@ -216,3 +216,117 @@ class ClaudeProposer:
             if block.get("name") == "propose_command" and args.get("command", "").strip():
                 return Step(args["command"].strip(), args.get("explanation", "").strip())
         raise AIError("The model replied without a usable command.")
+
+
+# ---------------------------------------------------------------------------
+# Claude Code backend: uses your Pro/Max login through the official CLI.
+# ---------------------------------------------------------------------------
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CC_REPLY_FORMAT = """
+Reply with exactly ONE JSON object and nothing else (no prose, no code fences). Either:
+{"action": "propose", "command": "<one shell command>", "explanation": "<one or two sentences>"}
+or, when the goal is done, impossible, or needs the operator:
+{"action": "finish", "summary": "<what was found or done, and next steps>"}
+"""
+CC_SYSTEM = "You are the command planner inside the yuzu sandbox app. You have no tools. Answer only with the JSON object the user message asks for."
+CC_INSTALL_HINT = ("Install Claude Code, then sign in once: open PowerShell and run "
+                   "irm https://claude.ai/install.ps1 | iex  then run  claude  and log in with your Claude account.")
+
+
+def find_claude_cli() -> str | None:
+    found = shutil.which("claude")
+    if found:
+        return found
+    home = Path.home()
+    for p in (home / ".local" / "bin" / "claude.exe", home / ".local" / "bin" / "claude",
+              home / "AppData" / "Roaming" / "npm" / "claude.cmd"):
+        if p.is_file():
+            return str(p)
+    return None
+
+
+def _extract_json(text: str) -> dict:
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    # fall back to the first {...} block that parses
+    for m in re.finditer(r"\{", text):
+        depth = 0
+        for j in range(m.start(), len(text)):
+            depth += text[j] == "{"
+            depth -= text[j] == "}"
+            if depth == 0:
+                try:
+                    return json.loads(text[m.start():j + 1])
+                except ValueError:
+                    break
+    raise AIError("Claude Code replied without the expected JSON.")
+
+
+@dataclass
+class ClaudeCodeProposer(ClaudeProposer):
+    """Same prompts as the API proposer, sent through `claude -p` with every tool disabled.
+
+    Claude Code gets no tools at all (--tools ""), no MCP servers and an empty
+    working folder, so it can only answer in text. Commands still run only in
+    the sandbox, after your approval.
+    """
+
+    cli: str | None = None
+    cc_model: str = "sonnet"
+    call_timeout_s: int = 240
+
+    def build_args(self) -> list[str]:
+        exe = self.cli or find_claude_cli()
+        if not exe:
+            raise AIError("Claude Code isn't installed. " + CC_INSTALL_HINT)
+        return [exe, "-p", "--output-format", "json", "--tools", "",
+                "--strict-mcp-config", "--no-session-persistence",
+                "--model", self.cc_model, "--system-prompt", CC_SYSTEM]
+
+    def build_prompt(self, history: list[HistoryItem]) -> str:
+        return (f"{self.system_prompt()}\n\n=== SESSION ===\n{self.transcript(history)}\n\n"
+                f"=== REPLY FORMAT ===\n{CC_REPLY_FORMAT}")
+
+    def propose(self, history: list[HistoryItem]) -> Step | None:
+        args = self.build_args()
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}  # use the subscription login
+        extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        with tempfile.TemporaryDirectory(prefix="yuzu-cc-") as empty_dir:
+            try:
+                proc = subprocess.run(args, input=self.build_prompt(history), capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", cwd=empty_dir, env=env,
+                                      timeout=self.call_timeout_s, **extra)
+            except FileNotFoundError:
+                raise AIError("Claude Code isn't installed. " + CC_INSTALL_HINT) from None
+            except subprocess.TimeoutExpired:
+                raise AIError("Claude Code didn't answer in time. Try again.") from None
+        try:
+            outer = json.loads(proc.stdout)
+        except ValueError:
+            detail = (proc.stderr or proc.stdout).strip()[:300]
+            raise AIError(f"Claude Code failed: {detail or 'no output'}") from None
+        result = str(outer.get("result", ""))
+        if outer.get("is_error"):
+            low = result.lower()
+            if "log" in low or "auth" in low or "sign" in low:
+                raise AIError(f"Claude Code isn't signed in ({result}). Open PowerShell, run  claude  and log in.")
+            raise AIError(f"Claude Code error: {result}")
+        data = _extract_json(result)
+        if data.get("action") == "finish":
+            self.finished_summary = str(data.get("summary", "")).strip() or "Done."
+            return None
+        if data.get("action") == "propose" and str(data.get("command", "")).strip():
+            return Step(str(data["command"]).strip(), str(data.get("explanation", "")).strip())
+        raise AIError("Claude Code replied without a usable command.")

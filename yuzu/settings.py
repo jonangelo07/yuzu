@@ -83,7 +83,9 @@ else:
 
 @dataclass
 class Settings:
-    model: str = DEFAULT_MODEL
+    ai_backend: str = "claude_code"  # "claude_code" (your Claude login) or "api" (API key)
+    cc_model: str = "sonnet"         # Claude Code model alias: sonnet, opus or haiku
+    model: str = DEFAULT_MODEL       # API model name
     image: str = "yuzu-toolbox:latest"
     memory: str = "2g"
     cpus: float = 2.0
