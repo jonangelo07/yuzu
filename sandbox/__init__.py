@@ -8,11 +8,12 @@ from .runner import (
     ScriptedProposer,
     Step,
     classify_risk,
+    step_risk,
     terminal_confirm,
 )
 
 __all__ = [
     "DockerSandbox", "docker_status", "image_exists", "ExecResult", "GuidedRunner", "HistoryItem", "NetworkProfile",
     "Proposer", "Risk", "Sandbox", "SandboxConfig", "SandboxError", "ScriptedProposer",
-    "Step", "classify_risk", "terminal_confirm",
+    "Step", "classify_risk", "step_risk", "terminal_confirm",
 ]

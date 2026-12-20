@@ -78,8 +78,12 @@ TOOLS = [
             "properties": {
                 "command": {"type": "string", "description": "One shell command (may use pipes and &&)."},
                 "explanation": {"type": "string", "description": "One or two sentences: what it does and why now."},
+                "risk": {"type": "string", "enum": ["low", "medium", "high"],
+                         "description": "Your honest rating. high: deletes, overwrites or destroys data, "
+                                        "exploits or attacks a target, or cannot be undone. medium: changes "
+                                        "files, installs, downloads, or scans actively. low: only reads or lists."},
             },
-            "required": ["command", "explanation"],
+            "required": ["command", "explanation", "risk"],
         },
     },
     {
@@ -214,7 +218,8 @@ class ClaudeProposer:
                 self.finished_summary = args.get("summary", "").strip() or "Done."
                 return None
             if block.get("name") == "propose_command" and args.get("command", "").strip():
-                return Step(args["command"].strip(), args.get("explanation", "").strip())
+                return Step(args["command"].strip(), args.get("explanation", "").strip(),
+                            declared_risk=args.get("risk"))
         raise AIError("The model replied without a usable command.")
 
 
@@ -232,7 +237,9 @@ from pathlib import Path
 
 CC_REPLY_FORMAT = """
 Reply with exactly ONE JSON object and nothing else (no prose, no code fences). Either:
-{"action": "propose", "command": "<one shell command>", "explanation": "<one or two sentences>"}
+{"action": "propose", "command": "<one shell command>", "explanation": "<one or two sentences>", "risk": "low|medium|high"}
+Rate risk honestly: high = deletes, overwrites or destroys data, attacks a target, or can't be undone;
+medium = changes files, installs, downloads or scans actively; low = only reads or lists.
 or, when the goal is done, impossible, or needs the operator:
 {"action": "finish", "summary": "<what was found or done, and next steps>"}
 """
@@ -328,5 +335,6 @@ class ClaudeCodeProposer(ClaudeProposer):
             self.finished_summary = str(data.get("summary", "")).strip() or "Done."
             return None
         if data.get("action") == "propose" and str(data.get("command", "")).strip():
-            return Step(str(data["command"]).strip(), str(data.get("explanation", "")).strip())
+            return Step(str(data["command"]).strip(), str(data.get("explanation", "")).strip(),
+                        declared_risk=data.get("risk"))
         raise AIError("Claude Code replied without a usable command.")

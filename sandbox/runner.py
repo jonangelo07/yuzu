@@ -34,6 +34,18 @@ class Risk(str, enum.Enum):
 # boundary.
 _RULES: list[tuple[re.Pattern, Risk, str]] = [
     (re.compile(r"\brm\s+(-\w*[rf]\w*\s+)+"), Risk.HIGH, "recursive or forced delete"),
+    (re.compile(r"\bfind\b.*\s-delete\b"), Risk.HIGH, "find -delete removes files"),
+    (re.compile(r"\bfind\b.*-exec(dir)?\s+(rm|shred|unlink)\b"), Risk.HIGH, "find runs a delete on every match"),
+    (re.compile(r"\bxargs\b.*\b(rm|shred|unlink)\b"), Risk.HIGH, "bulk delete through xargs"),
+    (re.compile(r"\bgit\s+clean\b.*-\w*[fdx]"), Risk.HIGH, "git clean deletes untracked files"),
+    (re.compile(r"\brsync\b.*--delete"), Risk.HIGH, "rsync --delete removes files"),
+    (re.compile(r"\b(shutil\.rmtree|os\.remove|os\.unlink|os\.rmdir|Path\([^)]*\)\.unlink|unlink\s*\()"),
+     Risk.HIGH, "deletes files from a script"),
+    (re.compile(r"\b(truncate)\b"), Risk.HIGH, "truncates files"),
+    (re.compile(r"\brm\b|\brmdir\b|\bunlink\b"), Risk.MEDIUM, "deletes files"),
+    (re.compile(r"(^|[^>&0-9])>\s*(?!/dev/null|&)[\w./~-]"), Risk.MEDIUM, "overwrites a file"),
+    (re.compile(r"\bmv\b"), Risk.MEDIUM, "moves or renames files"),
+    (re.compile(r"\bchmod\b.*-R|\bchown\b"), Risk.MEDIUM, "changes permissions or ownership"),
     (re.compile(r"\b(mkfs|dd|shred|wipefs)\b"), Risk.HIGH, "disk or data destruction"),
     (re.compile(r"(curl|wget)[^|]*\|\s*(ba|z)?sh\b"), Risk.HIGH, "pipes a download straight into a shell"),
     (re.compile(r":\(\)\s*\{.*\};\s*:"), Risk.HIGH, "fork bomb"),
@@ -48,6 +60,20 @@ _RULES: list[tuple[re.Pattern, Risk, str]] = [
     (re.compile(r"\bchmod\s+[0-7]*[67][0-7]{2}\b|\bchmod\s+\+x\b"), Risk.MEDIUM, "makes something executable"),
     (re.compile(r"(^|[;&|]\s*)\./"), Risk.MEDIUM, "runs a local executable"),
 ]
+
+
+def step_risk(step: "Step") -> tuple[Risk, list[str]]:
+    """Rules first; if the AI rated the command higher, that wins. Never lower."""
+    risk, reasons = classify_risk(step.command)
+    order = [Risk.LOW, Risk.MEDIUM, Risk.HIGH]
+    try:
+        declared = Risk(str(step.declared_risk).lower()) if step.declared_risk else None
+    except ValueError:
+        declared = None
+    if declared and order.index(declared) > order.index(risk):
+        risk = declared
+        reasons = reasons + ["rated higher by the ai"]
+    return risk, reasons
 
 
 def classify_risk(command: str) -> tuple[Risk, list[str]]:
@@ -65,6 +91,7 @@ def classify_risk(command: str) -> tuple[Risk, list[str]]:
 class Step:
     command: str
     explanation: str
+    declared_risk: str | None = None  # the AI's own rating; yuzu shows the higher of this and the rules
 
 
 @dataclass
@@ -119,7 +146,7 @@ class GuidedRunner:
             step = self.proposer.propose(self.history)
             if step is None:
                 break
-            risk, reasons = classify_risk(step.command)
+            risk, reasons = step_risk(step)
 
             if self.mode == "auto" and risk is Risk.LOW:
                 decision: Decision = "run"
@@ -130,7 +157,7 @@ class GuidedRunner:
                 edited = Step(decision[1], step.explanation + " (edited by user)")
                 self._log(event="edit", proposed=step.command, edited=edited.command)
                 step = edited
-                risk, reasons = classify_risk(step.command)
+                risk, reasons = step_risk(step)
                 decision = "run"  # you typed it yourself, so that is the approval
 
             if decision == "quit":

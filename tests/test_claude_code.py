@@ -42,9 +42,10 @@ def proposer(cli, **kw):
 
 
 def test_locked_down_call_and_proposal(fake_cli):
-    cli = fake_cli(json.dumps({"action": "propose", "command": "python3 app.py", "explanation": "Run it."}))
+    cli = fake_cli(json.dumps({"action": "propose", "command": "python3 app.py", "explanation": "Run it.",
+                               "risk": "medium"}))
     step = proposer(cli, mode="Debug", cc_model="haiku").propose([])
-    assert step == Step("python3 app.py", "Run it.")
+    assert step == Step("python3 app.py", "Run it.", declared_risk="medium")
 
     call = json.loads(fake_cli.record.read_text())
     args = call["args"]
@@ -58,6 +59,7 @@ def test_locked_down_call_and_proposal(fake_cli):
     assert "find the bug in app.py" in call["stdin"]
     assert "Mode: Debug" in call["stdin"]
     assert '"action": "propose"' in call["stdin"]
+    assert '"risk": "low|medium|high"' in call["stdin"]
 
 
 def test_finish(fake_cli):

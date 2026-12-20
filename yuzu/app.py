@@ -35,7 +35,7 @@ from .ai import CC_INSTALL_HINT, MODES, AIError, ClaudeCodeProposer, ClaudePropo
 from .settings import Settings, app_dir
 
 APP_NAME = "yuzu"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 RISK_STYLE = {  # text colour, background
     Risk.LOW: (T.GREEN, T.GREEN_BG),
     Risk.MEDIUM: (T.ORANGE, T.ORANGE_BG),

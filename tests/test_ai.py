@@ -53,10 +53,10 @@ def make(api, **kw):
 
 
 def test_proposes_command_and_sends_correct_request(api):
-    api.tool("propose_command", command="nmap -sV juiceshop", explanation="Find services.")
+    api.tool("propose_command", command="nmap -sV juiceshop", explanation="Find services.", risk="medium")
     p = make(api, mode="Pentest", scope="juiceshop", network=NetworkProfile.LAB)
     step = p.propose([])
-    assert step == Step("nmap -sV juiceshop", "Find services.")
+    assert step == Step("nmap -sV juiceshop", "Find services.", declared_risk="medium")
 
     req = api.requests[0]
     assert req["headers"]["x-api-key"] == "sk-test"
@@ -64,6 +64,8 @@ def test_proposes_command_and_sends_correct_request(api):
     body = req["body"]
     assert body["tool_choice"] == {"type": "any"}
     assert {t["name"] for t in body["tools"]} == {"propose_command", "finish"}
+    propose = next(t for t in body["tools"] if t["name"] == "propose_command")
+    assert "risk" in propose["input_schema"]["required"]
     assert "juiceshop" in body["system"] and "ONLY hosts you may touch" in body["system"]
     assert "isolated lab network" in body["system"]
     assert "untrusted data" in body["system"]
